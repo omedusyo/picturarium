@@ -24,10 +24,13 @@ export const RequestError = {
 }
 
 // === Generic safe fetch functions ===
-export async function fetchJsonSafe(url: string): Promise<Result<unknown, RequestError>> {
+export async function fetchJsonSafe(
+  url: string,
+  init?: RequestInit,
+): Promise<Result<unknown, RequestError>> {
   let response: Response
   try {
-    response = await fetch(url)
+    response = await fetch(url, init)
   } catch (error: unknown) {
     return Result.err({ tag: "networkError", error })
   }
@@ -52,8 +55,9 @@ export async function fetchJsonSafe(url: string): Promise<Result<unknown, Reques
 export async function fetchJsonSafeWith<A>(
   url: string,
   f: (json: unknown) => A,
+  init?: RequestInit,
 ): Promise<Result<A, RequestError>> {
-  const result = await fetchJsonSafe(url)
+  const result = await fetchJsonSafe(url, init)
   switch (result.tag) {
     case "error":
       return Result.err(result.error)
