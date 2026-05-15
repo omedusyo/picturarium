@@ -5,6 +5,7 @@ import { Result } from "../result"
 import { RequestError } from "../request"
 import { Remote } from "../remote"
 
+// @PERSONAL_NOTE
 // NOTE: There are multiple school of thoughts on how to structure a component.
 // - What I prefer is to extract generic components or complex sub-components into their own modules (but this assignment is too simple for that).
 //   I also like to keep views/states/messages/initialization/effects/update of one component in one single (even if giant) file (or a structure like `Component/...` + `Component.tsx`)
@@ -41,6 +42,7 @@ const CONFIG = {
 //   desktopRows: 3,
 // } as const satisfies Config
 
+// @PERSONAL_NOTE
 // Could do comptime assert: `size = mobile product`, and `size = desktop product`, but this is pretty heavy in TS.
 assertValidConfig(CONFIG)
 
@@ -81,6 +83,10 @@ const Dimension = {
 // === Page ===
 type PageIndex = number
 
+// @PERSONAL_NOTE
+// This is a huge overkill for this type of application - especially because page size is known at compile-time and we can't even change page size at runtime.
+// Most of the identity issues down-the line would be trivial if we just used `PageIndex` instead (which is a nice immutable value where equality is structural).
+// But in general there's no avoiding objects in js/ts, so during code-review this would allow me to demonstrate understanding of these subtle issues. That's why I chose to use it here.
 type Page = {
   index: PageIndex
   size: number
@@ -97,6 +103,7 @@ const Page = {
     return { ...page, index: page.index + 1 }
   },
   previous(page: Page): Page {
+    // @PERSONAL_NOTE
     // Could do
     // if (page.index == FIRST_PAGE) { return page }
     // this preserves identity of object, so is nicer for `useEffect`, but it's waaaay to subtle. So I'm not relying on that.
@@ -158,6 +165,7 @@ function useApp(): [State, Dispatch] {
   const [state, dispatch] = useReducer(update, State.init())
 
   // === Caching API calls ===
+  // @PERSONAL_NOTE
   // Could also cache `Promise<ImageId[]>` in case two requests are made really fast one after another (not really the case in this app so whatever)
   const cacheRef = useRef<Map<PageKey, ImageId[]>>(new Map())
 
@@ -178,11 +186,16 @@ function useApp(): [State, Dispatch] {
   }
 
   // === initialization & reloading ===
-  useEffect(() => {
-    void getImageIdsCached(state.page).then((result) => {
-      dispatch({ tag: "imagesReceived", forPage: state.page, result })
-    })
-  }, [state.page, state.refreshSignal]) // Would have been amazing if we could put `Page.key(state.page)` inside of this. Then the trouble with identity would be gone. But we can't, because React compiler and linter would complain /facepalm
+  useEffect(
+    () => {
+      void getImageIdsCached(state.page).then((result) => {
+        dispatch({ tag: "imagesReceived", forPage: state.page, result })
+      })
+    },
+    // @PERSONAL_NOTE
+    // Would have been amazing if we could put `Page.key(state.page)` inside of this. Then the trouble with identity would be gone. But we can't, because React compiler and linter would complain /facepalm
+    [state.page, state.refreshSignal],
+  )
 
   function update(state: State, msg: Msg): State {
     switch (msg.tag) {
