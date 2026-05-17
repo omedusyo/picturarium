@@ -92,49 +92,13 @@ const Dimension = {
 }
 
 // === Page ===
+const LIMIT: number = 10
 type PageIndex = number
-
-// @PERSONAL_NOTE
-// This is a huge overkill for this type of application - especially because page size is known at compile-time and we can't even change page size at runtime.
-// Most of the identity issues down-the line would be trivial if we just used `PageIndex` instead (which is a nice immutable value where equality is structural).
-// But in general there's no avoiding objects in js/ts, so during code-review this would allow me to demonstrate understanding of these subtle issues. That's why I chose to use it here.
-type Page = {
-  index: PageIndex
-  size: number
-}
-type PageKey = string
-
 const FIRST_PAGE: PageIndex = 1
 
-const Page = {
-  init(): Page {
-    return { index: FIRST_PAGE, size: CONFIG.pageSize }
-  },
-  next(page: Page): Page {
-    return { ...page, index: page.index + 1 }
-  },
-  previous(page: Page): Page {
-    // @PERSONAL_NOTE
-    // Could do
-    // if (page.index == FIRST_PAGE) { return page }
-    // this preserves identity of object, so is nicer for `useEffect`, but it's waaaay to subtle. So I'm not relying on that.
-    return { ...page, index: Math.max(FIRST_PAGE, page.index - 1) }
-  },
-  eq(page0: Page, page1: Page): boolean {
-    return page0.index === page1.index && page0.size === page1.size
-  },
-  // for hashing in maps to avoid identity problems
-  key(page: Page): PageKey {
-    return `${String(page.index)}:${String(page.size)}`
-  },
-  isFirst(page: Page): boolean {
-    return page.index === FIRST_PAGE
-  },
-}
-
 // === api ===
-async function getImageIds(page: Page): Promise<Result<ImageId[], RequestError>> {
-  const result = await getPicsumImages({ page: page.index, limit: page.size })
+async function getImageIds(index: PageIndex): Promise<Result<ImageId[], RequestError>> {
+  const result = await getPicsumImages({ page: index, limit: LIMIT })
   return Result.map(result, (data) => data.map(({ id }) => id))
 }
 
@@ -166,7 +130,7 @@ type AppError = RequestError
 
 type State = {
   imageIds: Remote<ImageId[], AppError>
-  page: Page
+  pageIndex: PageIndex
   selectedImage: ImageId | undefined
 
   refreshSignal: boolean // This is here only because of the refresh button. It is an artificial way to trigger a reload without the current page changing. The value is meaningless. It just has to change.
@@ -176,7 +140,7 @@ const State = {
   init(): State {
     return {
       imageIds: Remote.loading(),
-      page: Page.init(),
+      pageIndex: FIRST_PAGE,
       selectedImage: undefined,
       refreshSignal: false,
     }
@@ -184,7 +148,7 @@ const State = {
 }
 
 type Msg =
-  | { tag: "imagesReceived"; result: Result<ImageId[], AppError>; forPage: Page }
+  | { tag: "imagesReceived"; result: Result<ImageId[], AppError>; forPage: PageIndex }
   | { tag: "retryButtonClicked" }
   | { tag: "previousButtonClicked" }
   | { tag: "nextButtonClicked" }
@@ -212,7 +176,7 @@ function useApp(): [State, Dispatch, GetImageCaptionCached] {
   const [state, dispatch] = useReducer(update, State.init())
 
   // === Caching API calls ===
-  const getImageIdsCached = useCache((page) => Page.key(page), getImageIds)
+  const getImageIdsCached = useCache((pageIndex) => pageIndex, getImageIds)
   const getImageCaptionCached: GetImageCaptionCached = useCache(
     (imageId) => imageId,
     getImageCaption,
@@ -224,20 +188,18 @@ function useApp(): [State, Dispatch, GetImageCaptionCached] {
   useEffect(
     () => {
       // This call triggers eslint warning, but it's fine. We don't want to declare `getImageIdsCached` as a dependency.
-      void getImageIdsCached(state.page).then((result) => {
-        dispatch({ tag: "imagesReceived", forPage: state.page, result })
+      void getImageIdsCached(state.pageIndex).then((result) => {
+        dispatch({ tag: "imagesReceived", forPage: state.pageIndex, result })
       })
     },
-    // @PERSONAL_NOTE
-    // Would have been amazing if we could put `Page.key(state.page)` inside of this. Then the trouble with identity would be gone. But we can't, because React compiler and linter would complain /facepalm
-    [state.page, state.refreshSignal],
+    [state.pageIndex, state.refreshSignal],
   )
 
   // == AI Captions ==
   function update(state: State, msg: Msg): State {
     switch (msg.tag) {
       case "imagesReceived":
-        if (Page.eq(state.page, msg.forPage)) {
+        if (state.pageIndex === msg.forPage) {
           return { ...state, imageIds: msg.result }
         } else {
           return state
@@ -245,15 +207,10 @@ function useApp(): [State, Dispatch, GetImageCaptionCached] {
       case "retryButtonClicked":
         return { ...state, imageIds: Remote.loading(), refreshSignal: !state.refreshSignal }
       case "previousButtonClicked": {
-        const newPage = Page.previous(state.page)
-        if (Page.eq(newPage, state.page)) {
-          return state // preserves identity
-        } else {
-          return { ...state, page: newPage, imageIds: Remote.loading() }
-        }
+        return { ...state, pageIndex: Math.max(FIRST_PAGE, state.pageIndex - 1), imageIds: Remote.loading() }
       }
       case "nextButtonClicked": {
-        return { ...state, page: Page.next(state.page), imageIds: Remote.loading() }
+        return { ...state, pageIndex: state.pageIndex + 1, imageIds: Remote.loading() }
       }
       case "imageClicked": {
         return { ...state, selectedImage: msg.imageId }
@@ -545,7 +502,7 @@ export default function Picturarium() {
               onClick={() => {
                 dispatch({ tag: "previousButtonClicked" })
               }}
-              disabled={Page.isFirst(state.page)}
+              disabled={state.pageIndex === FIRST_PAGE}
             >
               prev
             </Button>
@@ -557,7 +514,7 @@ export default function Picturarium() {
                 color: "oklch(65% 0.02 260)",
               }}
             >
-              {state.page.index}
+              {state.pageIndex}
             </Typography>
             <Button
               onClick={() => {
