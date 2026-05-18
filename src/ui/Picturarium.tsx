@@ -1,4 +1,5 @@
-import { useReducer, useEffect, createContext, useContext, useState } from "react"
+import { useEffect, createContext, useContext, useState } from "react"
+import { useElmReducer, Effect } from "../effect"
 import {
   Box,
   Button,
@@ -92,13 +93,12 @@ const Dimension = {
 }
 
 // === Page ===
-const LIMIT: number = 10
 type PageIndex = number
 const FIRST_PAGE: PageIndex = 1
 
 // === api ===
 async function getImageIds(index: PageIndex): Promise<Result<ImageId[], RequestError>> {
-  const result = await getPicsumImages({ page: index, limit: LIMIT })
+  const result = await getPicsumImages({ page: index, limit: CONFIG.pageSize })
   return Result.map(result, (data) => data.map(({ id }) => id))
 }
 
@@ -132,19 +132,6 @@ type State = {
   imageIds: Remote<ImageId[], AppError>
   pageIndex: PageIndex
   selectedImage: ImageId | undefined
-
-  refreshSignal: boolean // This is here only because of the refresh button. It is an artificial way to trigger a reload without the current page changing. The value is meaningless. It just has to change.
-}
-
-const State = {
-  init(): State {
-    return {
-      imageIds: Remote.loading(),
-      pageIndex: FIRST_PAGE,
-      selectedImage: undefined,
-      refreshSignal: false,
-    }
-  },
 }
 
 type Msg =
@@ -154,6 +141,14 @@ type Msg =
   | { tag: "nextButtonClicked" }
   | { tag: "imageClicked"; imageId: ImageId }
   | { tag: "modalCloseButtonClicked" }
+
+type Cmd = { tag: "getImageIds"; forPage: PageIndex } | { tag: "noOp" }
+
+const Cmd = {
+  getImageIds(forPage: PageIndex): Effect<Cmd> {
+    return Effect.basic({ tag: "getImageIds", forPage })
+  },
+}
 
 // === Caching Context for AI captions ===
 type GetImageCaptionCached = (imageId: ImageId) => Promise<Result<string, AppError>>
@@ -173,8 +168,6 @@ function useGetImageCaptionCached(): GetImageCaptionCached {
 }
 
 function useApp(): [State, Dispatch, GetImageCaptionCached] {
-  const [state, dispatch] = useReducer(update, State.init())
-
   // === Caching API calls ===
   const getImageIdsCached = useCache((pageIndex) => pageIndex, getImageIds)
   const getImageCaptionCached: GetImageCaptionCached = useCache(
@@ -182,21 +175,38 @@ function useApp(): [State, Dispatch, GetImageCaptionCached] {
     getImageCaption,
   )
 
-  // === effects: initialization & reloading ===
+  const [state, dispatch] = useElmReducer(update, init, perform)
 
-  // == Page Refresh ==
-  useEffect(
-    () => {
-      // This call triggers eslint warning, but it's fine. We don't want to declare `getImageIdsCached` as a dependency.
-      void getImageIdsCached(state.pageIndex).then((result) => {
-        dispatch({ tag: "imagesReceived", forPage: state.pageIndex, result })
-      })
-    },
-    [state.pageIndex, state.refreshSignal],
-  )
+  // TODO: You can introduce `performDev` to just test stuff.
+  // @PERSONAL_NOTE
+  // The interpreter `perform` shouldn't depend on the `State`. Everything needed to perform an effect should be in the command itself.
+  function perform(cmd: Cmd): void {
+    switch (cmd.tag) {
+      case "getImageIds": {
+        console.log("getting all images")
+        void getImageIdsCached(cmd.forPage).then((result) => {
+          dispatch({ tag: "imagesReceived", forPage: cmd.forPage, result })
+        })
+        return
+      }
+      case "noOp": {
+        return
+      }
+    }
+  }
 
-  // == AI Captions ==
-  function update(state: State, msg: Msg): State {
+  function init(): [State, Effect<Cmd>] | State {
+    return [
+      {
+        imageIds: Remote.loading(),
+        pageIndex: FIRST_PAGE,
+        selectedImage: undefined,
+      },
+      Cmd.getImageIds(FIRST_PAGE),
+    ]
+  }
+
+  function update(state: State, msg: Msg): [State, Effect<Cmd>] | State {
     switch (msg.tag) {
       case "imagesReceived":
         if (state.pageIndex === msg.forPage) {
@@ -205,12 +215,24 @@ function useApp(): [State, Dispatch, GetImageCaptionCached] {
           return state
         }
       case "retryButtonClicked":
-        return { ...state, imageIds: Remote.loading(), refreshSignal: !state.refreshSignal }
+        return [{ ...state, imageIds: Remote.loading() }, Cmd.getImageIds(state.pageIndex)]
       case "previousButtonClicked": {
-        return { ...state, pageIndex: Math.max(FIRST_PAGE, state.pageIndex - 1), imageIds: Remote.loading() }
+        const newPageIndex = Math.max(FIRST_PAGE, state.pageIndex - 1)
+        if (newPageIndex === state.pageIndex) {
+          return state
+        } else {
+          return [
+            { ...state, pageIndex: newPageIndex, imageIds: Remote.loading() },
+            Cmd.getImageIds(newPageIndex),
+          ]
+        }
       }
       case "nextButtonClicked": {
-        return { ...state, pageIndex: state.pageIndex + 1, imageIds: Remote.loading() }
+        const newPageIndex = state.pageIndex + 1
+        return [
+          { ...state, pageIndex: newPageIndex, imageIds: Remote.loading() },
+          Cmd.getImageIds(newPageIndex),
+        ]
       }
       case "imageClicked": {
         return { ...state, selectedImage: msg.imageId }
