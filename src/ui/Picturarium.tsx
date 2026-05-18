@@ -230,7 +230,7 @@ function useApp(): [State, Dispatch, GetImageCaptionCached] {
     },
     // @PERSONAL_NOTE
     // Would have been amazing if we could put `Page.key(state.page)` inside of this. Then the trouble with identity would be gone. But we can't, because React compiler and linter would complain /facepalm
-    [state.page, state.refreshSignal],
+    [state.page, state.refreshSignal, getImageIdsCached],
   )
 
   // == AI Captions ==
@@ -461,7 +461,7 @@ function OpenImageModal({ imageId }: { imageId: ImageId }) {
       }
     },
     // This call triggers eslint warning, but it's fine. We don't want to declare `getImageCaptionCached` as a dependency.
-    [imageId],
+    [imageId, getImageCaptionCached],
   )
   return (
     <Box>
